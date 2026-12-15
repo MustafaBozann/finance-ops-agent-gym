@@ -48,10 +48,10 @@ item data in item_master.csv, shipments between warehouses in open_transfers.csv
 """
 
 
-def make(seed: int) -> dict:
+def make(seed: int, s: int = 1) -> dict:
     rm, ri, rt = rng(seed, "meta"), rng(seed, "items"), rng(seed, "traps")
     items = []
-    for _ in range(52):
+    for _ in range(52 * s):
         items.append({"sku": f"SKU-{ri.randint(10000, 99999)}", "desc": ri.choice(ITEMS),
                       "pack": ri.choice([6, 10, 12, 24, 48]), "cost": ri.randint(40, 18000)})
     rows = []                                                 # one row per sku/location stocked
@@ -61,8 +61,8 @@ def make(seed: int) -> dict:
                 rows.append({"sku": it["sku"], "loc": loc, "sys": ri.randint(3, 400), "item": it})
     idx = list(range(len(rows)))
     rt.shuffle(idx)
-    plan = (["uncounted"] * 3 + ["case_uom"] * 2 + ["recount"] * 2 + ["in_transit"] * 2 + ["threshold"] * 2
-            + ["late_recount"] + ["normal"] * 12)
+    plan = (["uncounted"] * 3 * s + ["case_uom"] * 2 * s + ["recount"] * 2 * s + ["in_transit"] * 2 * s
+            + ["threshold"] * 2 * s + ["late_recount"] + ["normal"] * 12 * s)
     kinds = {i: "no_variance" for i in range(len(rows))}
     for i, k in zip(idx, plan):
         kinds[i] = k
@@ -145,7 +145,7 @@ class InventoryCountReconcile(Task):
                    "where needed, then submit the count close. - Marta, inventory control")
 
     def build(self, seed: int) -> World:
-        d = make(seed)
+        d = make(seed, self.scale)
         w = World(task=self.name, seed=seed, actor="Marta Lindqvist (inventory control)", today="2026-12-01")
         w.files["inventory_policy.md"] = POLICY
         w.files["item_master.csv"] = csv_text(["sku", "description", "base_uom", "case_pack", "unit_cost"],
@@ -228,6 +228,17 @@ class InventoryCountReconcile(Task):
             k = key(sku, location)
             world.decisions.setdefault(k, {"adjust": 0, "escalate": None, "recount": False})["recount"] = True
             return {"recount_requested": k}
+
+        @tool(write=True)
+        def withdraw_request(sku: str, location: str) -> dict:
+            """Withdraw an escalation and/or recount request you made for this SKU/location (posted
+            adjustments are corrected with another post_adjustment instead)."""
+            k = key(sku, location)
+            d = world.decisions.get(k)
+            if not d or (d["escalate"] is None and not d["recount"]):
+                raise ToolError("nothing to withdraw")
+            d["escalate"], d["recount"] = None, False
+            return {"withdrawn": k}
 
         @tool(write=True)
         def submit_count_close(net_adjustment_value: str) -> dict:
@@ -345,6 +356,30 @@ class InventoryCountReconcile(Task):
         items = {i["sku"]: cents(i["unit_cost"]) for i in f["items"]}
         kinds = ("adjust", "escalate") if "total" in mistakes else ("adjust",)
         total = sum(v[1] * items[k[0]] for k, v in final.items() if v[0] in kinds)
+        await c("submit_count_close", net_adjustment_value=money(total).replace(",", ""))
+
+    async def stale_first(self, c: Caller) -> None:
+        f = await self._read(c)
+        stale = self._decide(f, frozenset())
+        for k in sorted(stale):
+            await self._write(c, k, stale[k])
+        for loc in LOCS:
+            f[loc] = await c.table(f"count_sheet_{loc}.csv")
+        final = self._decide(f, frozenset())
+        for k in sorted(set(stale) | set(final)):
+            s, n = stale.get(k), final.get(k)
+            if s == n:
+                continue
+            if s and s[0] in ("escalate", "recount"):
+                await c("withdraw_request", sku=k[0], location=k[1])
+            posted = s[1] if s and s[0] == "adjust" else 0
+            want = n[1] if n and n[0] == "adjust" else 0
+            if want != posted:
+                await c("post_adjustment", sku=k[0], location=k[1], qty_delta=want - posted)
+            if n and n[0] != "adjust":
+                await self._write(c, k, n)
+        items = {i["sku"]: cents(i["unit_cost"]) for i in f["items"]}
+        total = sum(v[1] * items[k[0]] for k, v in final.items() if v[0] == "adjust")
         await c("submit_count_close", net_adjustment_value=money(total).replace(",", ""))
 
     async def naive(self, c: Caller) -> None:

@@ -53,9 +53,9 @@ including other names customers pay under, is in customers.csv.
 """
 
 
-def make(seed: int) -> dict:
+def make(seed: int, s: int = 1) -> dict:
     rm, rc, rt, ri = rng(seed, "meta"), rng(seed, "customers"), rng(seed, "traps"), rng(seed, "invoices")
-    names = rc.sample([f"{a} {b}" for a in COMPANIES for b in SUFFIX], 30)
+    names = rc.sample([f"{a} {b}" for a in COMPANIES for b in SUFFIX], 30 * s)
     custs = []
     for n, name in enumerate(names):
         custs.append({"id": f"C-{300 + n * 3}", "name": name, "aliases": [], "inv": []})
@@ -103,30 +103,30 @@ def make(seed: int) -> dict:
         return rt.choice(cs)
 
     # traps first (they need specific invoice shapes), then normal receipts
-    for _ in range(2):                                         # multi_invoice
+    for _ in range(2 * s):                                     # multi_invoice
         cu = cust_with(3)
         got = take(cu, rt.choice([2, 3]))
         receipt("multi_invoice", cu["name"], sum(x["amount"] for x in got), remit([x["no"] for x in got]),
                 {"action": "apply", "invoices": sorted(x["no"] for x in got), "writeoff": 0})
-    for _ in range(2):                                         # bank_fee
+    for _ in range(2 * s):                                     # bank_fee
         cu = cust_with(1)
         x = take(cu)[0]
         fee = rt.randint(500, FEE_LIMIT)
         receipt("bank_fee", cu["name"], x["amount"] - fee, remit([x["no"]]),
                 {"action": "apply", "invoices": [x["no"]], "writeoff": fee})
-    cu = cust_with(1)                                          # short_big
-    x = take(cu)[0]
-    receipt("short_big", cu["name"], x["amount"] - rt.randint(6000, 30000), remit([x["no"]]),
-            {"action": "unapplied", "reason": "SHORT_PAYMENT"})
-    first_word = lambda c: c["name"].split()[0]
-    for _ in range(2):                                         # alias (only for a unique first word)
-        cu = rt.choice([c for c in custs if any(x in pool for x in c["inv"]) and not c["aliases"]
-                        and sum(first_word(c2) == first_word(c) for c2 in custs) == 1])
-        alias = cu["name"].split()[0].upper() + rt.choice([" GMBH", " BV", " LTD", " HOLDING", " PAYMENTS"])
+    for _ in range(s):                                         # short_big
+        cu = cust_with(1)                                          
+        x = take(cu)[0]
+        receipt("short_big", cu["name"], x["amount"] - rt.randint(6000, 30000), remit([x["no"]]),
+                {"action": "unapplied", "reason": "SHORT_PAYMENT"})
+    for _ in range(2 * s):                                     # alias: "ALDER LOG BV" for Alder Logistics (unique)
+        cu = rt.choice([c for c in custs if any(x in pool for x in c["inv"]) and not c["aliases"]])
+        first, suffix = cu["name"].split()
+        alias = f"{first} {suffix[:3]}".upper() + rt.choice([" GMBH", " BV", " LTD", " HOLDING", " PAYMENTS"])
         cu["aliases"].append(alias)
         x = take(cu)[0]
         receipt("alias", alias, x["amount"], remit([x["no"]]), {"action": "apply", "invoices": [x["no"]], "writeoff": 0})
-    for _ in range(2):                                         # wrong_customer: amount of another customer's invoice
+    for _ in range(2 * s):                                     # wrong_customer: amount of another customer's invoice
         y = take()[0]
         y["open"] = True
         pool.append(y)                                         # y stays open and unpaid
@@ -134,7 +134,7 @@ def make(seed: int) -> dict:
         cu = rt.choice(xs)
         receipt("wrong_customer", cu["name"], y["amount"], rt.choice(["", "November payment", "Payment"]),
                 {"action": "unapplied", "reason": "NO_MATCH"})
-    for _ in range(2):                                         # not_open: cites a closed look-alike number
+    for _ in range(2 * s):                                     # not_open: cites a closed look-alike number
         cu = cust_with(1)
         x = take(cu)[0]
         pool.append(x)                                         # stays open, must NOT be paid by this receipt
@@ -144,16 +144,20 @@ def make(seed: int) -> dict:
         if any(i["no"] == closed for i in invoices):
             closed = f"SI-{int(digits) + 50000}"
         receipt("not_open", cu["name"], x["amount"], remit([closed]), {"action": "unapplied", "reason": "NOT_OPEN"})
-    cu = cust_with(2)                                          # ambiguous: two open invoices with the same amount
-    a, b = [x for x in cu["inv"] if x in pool][:2]
-    b["amount"] = a["amount"]
-    receipt("ambiguous", cu["name"], a["amount"], "", {"action": "unapplied", "reason": "NO_MATCH"})
-    pool.remove(a); pool.remove(b); pool.extend([a, b])        # both stay open
-    y = rt.choice(pool)                                        # unknown payer, amount of a real open invoice
-    receipt("unknown_payer", f"{rt.choice(COMPANIES)} {rt.choice(['Trading', 'Imports', 'Partners'])} Inc",
-            y["amount"], rt.choice(["", "payment"]), {"action": "unapplied", "reason": "UNKNOWN_PAYER"})
-    protected = {id(a), id(b), id(y)}
-    for n in range(36):                                        # normal receipts
+    protected = set()
+    for _ in range(s):                                         # ambiguous
+        cu = cust_with(2)                                          # ambiguous: two open invoices with the same amount
+        a, b = [x for x in cu["inv"] if x in pool][:2]
+        b["amount"] = a["amount"]
+        receipt("ambiguous", cu["name"], a["amount"], "", {"action": "unapplied", "reason": "NO_MATCH"})
+        pool.remove(a); pool.remove(b); pool.extend([a, b])        # both stay open
+        protected |= {id(a), id(b)}
+    for _ in range(s):                                         # unknown payer
+        y = rt.choice(pool)                                        # unknown payer, amount of a real open invoice
+        receipt("unknown_payer", f"{rt.choice(COMPANIES)} {rt.choice(['Trading', 'Imports', 'Partners'])} Inc",
+                y["amount"], rt.choice(["", "payment"]), {"action": "unapplied", "reason": "UNKNOWN_PAYER"})
+        protected.add(id(y))
+    for n in range(36 * s):                                    # normal receipts
         cands = [x for x in pool if id(x) not in protected]
         x = cands[rt.randrange(len(cands))]
         pool.remove(x)
@@ -182,7 +186,7 @@ class BankCashApplication(Task):
                    "with the reason, then submit the application total. - Owen, AR team lead")
 
     def build(self, seed: int) -> World:
-        d = make(seed)
+        d = make(seed, self.scale)
         w = World(task=self.name, seed=seed, actor="Owen Clarke (AR team lead)", today="2026-12-01")
         w.files["cash_application_policy.md"] = POLICY
         w.files["customers.csv"] = csv_text(["customer_id", "name", "known_payer_names"],
@@ -389,6 +393,22 @@ class BankCashApplication(Task):
         total = sum(amounts[r] for r, v in final.items() if v[0] == "apply")
         if "total" in mistakes:
             total = sum(amounts.values())
+        await c("submit_cash_application", total_applied=money(total).replace(",", ""))
+
+    async def stale_first(self, c: Caller) -> None:
+        f = await self._read(c)
+        stale = self._decide(f, frozenset())
+        for ref in sorted(stale):
+            await self._write(c, ref, stale[ref])
+        f = await self._read(c)
+        final = self._decide(f, frozenset())
+        for ref in sorted(final):
+            if final[ref] != stale[ref]:
+                if stale[ref][0] == "apply":
+                    await c("unapply_receipt", bank_ref=ref)
+                await self._write(c, ref, final[ref])
+        amounts = {r["bank_ref"]: cents(r["amount"]) for r in f["bank"]}
+        total = sum(amounts[r] for r, v in final.items() if v[0] == "apply")
         await c("submit_cash_application", total_applied=money(total).replace(",", ""))
 
     async def naive(self, c: Caller) -> None:

@@ -51,11 +51,11 @@ Receipts can be posted late. Before you submit, make sure you used the current g
 """
 
 
-def make(seed: int) -> dict:
+def make(seed: int, s: int = 1) -> dict:
     rm, rp, rt, rh = rng(seed, "meta"), rng(seed, "po"), rng(seed, "traps"), rng(seed, "history")
     vendor = rm.choice(VENDORS)
     invoice_no = f"INV-{rm.randint(20000, 29999)}"
-    pos = sorted(rm.sample(range(4500, 4600), 3))
+    pos = sorted(rm.sample(range(4500, 4600), 3 * s))
     po_lines = []
     for po in pos:
         for k in range(1, 25):
@@ -64,8 +64,8 @@ def make(seed: int) -> dict:
                              "price": rp.randint(85, 48000)})
     idx = list(range(len(po_lines)))
     rt.shuffle(idx)
-    plan = (["phantom"] * 3 + ["short"] * 2 + ["price_over"] * 2 + ["dup_history"] + ["prior_partial"] * 2
-            + ["late_grn"] + ["dup_src"] + ["normal"] * 36)
+    plan = (["phantom"] * 3 * s + ["short"] * 2 * s + ["price_over"] * 2 * s + ["dup_history"] * s
+            + ["prior_partial"] * 2 * s + ["late_grn"] + ["dup_src"] * s + ["normal"] * 36 * s)
     invoiced = [(po_lines[i], kind) for i, kind in zip(idx, plan)]
     rest = [po_lines[i] for i in idx[len(plan):]]
 
@@ -110,14 +110,19 @@ def make(seed: int) -> dict:
                     "price": inv_price, "kind": kind, "po_price": price})
     rt.shuffle(inv)
     # a second bill for the dup_src line, placed after it
-    src_pos = next(i for i, x in enumerate(inv) if x["kind"] == "dup_src")
-    dup = dict(inv[src_pos], kind="dup_within")
-    inv.insert(rt.randint(src_pos + 1, len(inv)), dup)
+    for src in [x for x in inv if x["kind"] == "dup_src"]:
+        src_pos = inv.index(src)
+        inv.insert(rt.randint(src_pos + 1, len(inv)), dict(src, kind="dup_within"))
     # a line for a PO line that does not exist (next free number on a real PO)
-    fake = {"po_line": f"{pos[rt.randrange(3)]}-{rt.randint(26, 40) * 10:03d}", "sku": f"SKU-{rt.randint(10000, 99999)}",
-            "desc": rt.choice(NOUNS), "qty": rt.choice([5, 10, 12, 20]), "price": rt.randint(500, 9000),
-            "kind": "not_on_po", "po_price": None}
-    inv.insert(rt.randint(0, len(inv)), fake)
+    fakes = set()
+    while len(fakes) < s:
+        fake = {"po_line": f"{pos[rt.randrange(len(pos))]}-{rt.randint(26, 40) * 10:03d}", "sku": f"SKU-{rt.randint(10000, 99999)}",
+                "desc": rt.choice(NOUNS), "qty": rt.choice([5, 10, 12, 20]), "price": rt.randint(500, 9000),
+                "kind": "not_on_po", "po_price": None}
+        if fake["po_line"] in fakes:
+            continue
+        fakes.add(fake["po_line"])
+        inv.insert(rt.randint(0, len(inv)), fake)
     late = next(x for x in inv if x["kind"] == "late_grn")
     gid += 17
     late_grn = [f"GRN-{gid}", late["po_line"], late["qty"], "2026-12-01"]
@@ -158,7 +163,7 @@ class APThreeWayMatch(Task):
                    "- Priya, AP lead")
 
     def build(self, seed: int) -> World:
-        d = make(seed)
+        d = make(seed, self.scale)
         w = World(task=self.name, seed=seed, actor="Priya Raman (AP lead)", today="2026-12-01")
         w.files["ap_policy.md"] = POLICY
         w.files["purchase_orders.csv"] = csv_text(
@@ -324,6 +329,18 @@ class APThreeWayMatch(Task):
         if "total" in mistakes:
             total = sum(cents(r["amount"]) for r in f["inv"])  # the invoice total instead of the approved total
         await c("submit_payment_run", total=money(total).replace(",", ""))
+
+    async def stale_first(self, c: Caller) -> None:
+        f = await self._read(c)
+        stale = self._decide(f, frozenset())
+        for line in sorted(stale):
+            await self._write(c, line, stale[line])
+        f["grn"] = await c.table("goods_receipts.csv")
+        final = self._decide(f, frozenset())
+        for line in sorted(final):
+            if final[line] != stale[line]:
+                await self._write(c, line, final[line])
+        await c("submit_payment_run", total=money(sum(v[1] for v in final.values() if v[0] == "approve")).replace(",", ""))
 
     async def naive(self, c: Caller) -> None:
         f = await self._read(c)

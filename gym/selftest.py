@@ -6,6 +6,8 @@
 For every task and seed it proves:
   oracle      the reference solver passes, using only tool responses (solvable from visible evidence)
   determinism two oracle runs leave identical state
+  correctable decide everything from stale data, then fix it all after the mid-task change: must pass
+              (every early decision can be undone with the tools; no tool errors allowed)
   noop        doing nothing fails (absent is not success)
   read_only   reading everything and writing nothing fails
   naive       trusting the documents ("approve everything as billed") fails
@@ -32,10 +34,10 @@ LEAK_WORDS = ["phantom", "dup_", "mutant", "oracle", "answer key", "no_variance"
               "prior_partial", "ghost"]
 
 
-async def run(task, seed: int, agent) -> tuple:
+async def run(task, seed: int, agent, strict: bool = False) -> tuple:
     world = task.build(seed)
     async with Client(build_server(world, task)) as client:
-        await agent(Caller(client))
+        await agent(Caller(client, strict=strict))
     return world, summarize(task.check(world))
 
 
@@ -45,10 +47,13 @@ async def selftest(task, seed: int) -> list[tuple[str, bool, str]]:
     def rec(name, ok, note=""):
         out.append((name, bool(ok), note))
 
-    w1, s1 = await run(task, seed, task.solve)
-    w2, s2 = await run(task, seed, task.solve)
+    w1, s1 = await run(task, seed, task.solve, strict=True)
+    w2, s2 = await run(task, seed, task.solve, strict=True)
     rec("oracle", s1["passed"], "" if s1["passed"] else str(s1["failed"][:3]))
     rec("determinism", w1.state_hash() == w2.state_hash() and s2["passed"])
+
+    _, s = await run(task, seed, task.stale_first, strict=True)
+    rec("correctable", s["passed"], "" if s["passed"] else str(s["failed"][:3]))
 
     async def noop(c):
         return None

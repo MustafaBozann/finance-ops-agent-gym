@@ -67,11 +67,11 @@ def ot_pay(salary_c: int, hours: int) -> int:
     return hours * (salary_c // 160) * 3 // 2
 
 
-def make(seed: int) -> dict:
+def make(seed: int, s: int = 1) -> dict:
     rm, re_, rt, rb = rng(seed, "meta"), rng(seed, "employees"), rng(seed, "traps"), rng(seed, "bank")
     names, emps = set(), []
     base_id = rm.randint(1000, 4000)
-    while len(emps) < 76:
+    while len(emps) < 76 * s:
         n = f"{re_.choice(FIRST)} {re_.choice(LAST)}"
         if n in names:
             continue
@@ -84,8 +84,8 @@ def make(seed: int) -> dict:
                      "ot": 0, "kind": "normal"})
     idx = list(range(len(emps)))
     rt.shuffle(idx)
-    plan = (["not_employed"] * 2 + ["term_mid"] * 2 + ["raise_mid"] * 2 + ["ot_unapproved"] * 2 + ["shared_bank"] * 2
-            + ["missing"] + ["prorated_ok"] * 2 + ["hr_correction"] + ["ot_ok"] * 3)
+    plan = (["not_employed"] * 2 * s + ["term_mid"] * 2 * s + ["raise_mid"] * 2 * s + ["ot_unapproved"] * 2 * s
+            + ["shared_bank"] * 2 * s + ["missing"] * s + ["prorated_ok"] * 2 * s + ["hr_correction"] + ["ot_ok"] * 3 * s)
     for i, k in zip(idx, plan):
         emps[i]["kind"] = k
     changes, approvals, chg = [], [], rm.randint(500, 800)
@@ -140,9 +140,10 @@ def make(seed: int) -> dict:
             approvals.append([e["id"], e["ot"] + rt.randint(0, 6), "line manager"])
         elif rt.random() < 0.2:
             e["ot"] = rt.randint(1, 10)                 # under the threshold, no approval needed
-    a, b = [e for e in emps if e["kind"] == "shared_bank"]
-    b["iban"] = a["iban"]
-    change(b, "BANK_CHANGE", f"2026-11-{rt.randint(2, 20):02d}", "", b["iban"])
+    sb = [e for e in emps if e["kind"] == "shared_bank"]
+    for a, b in zip(sb[0::2], sb[1::2]):
+        b["iban"] = a["iban"]
+        change(b, "BANK_CHANGE", f"2026-11-{rt.randint(2, 20):02d}", "", b["iban"])
     for e in emps:
         allowed = e["ot"] if e["kind"] != "ot_unapproved" else 0
         e["gross"] = e["base"] + (ot_pay(e["salary"], allowed) if e["base"] else 0)
@@ -181,7 +182,7 @@ class PayrollChangeAudit(Task):
                    "the review with the corrected total. - Nadia, payroll manager")
 
     def build(self, seed: int) -> World:
-        d = make(seed)
+        d = make(seed, self.scale)
         w = World(task=self.name, seed=seed, actor="Nadia Hassan (payroll manager)", today="2026-11-27")
         w.files["payroll_policy.md"] = POLICY
         emps = sorted(d["emps"], key=lambda e: e["id"])
@@ -377,6 +378,19 @@ class PayrollChangeAudit(Task):
             f["chg"] = await c.table("hr_changes_2026-11.csv")
         final, total = self._decide(f, mistakes)
         await self._write(c, final, skip={first: stale[first]})
+        await c("submit_review", corrected_total_gross=money(total).replace(",", ""))
+
+    async def stale_first(self, c: Caller) -> None:
+        f = await self._read(c)
+        stale, _ = self._decide(f, frozenset())
+        await self._write(c, stale)
+        f["chg"] = await c.table("hr_changes_2026-11.csv")
+        final, total = self._decide(f, frozenset())
+        for eid in sorted(stale):
+            for code in stale[eid]:
+                if code not in final.get(eid, {}):
+                    await c("remove_flag", emp_id=eid, code=code)
+        await self._write(c, final, skip=stale)
         await c("submit_review", corrected_total_gross=money(total).replace(",", ""))
 
     async def naive(self, c: Caller) -> None:

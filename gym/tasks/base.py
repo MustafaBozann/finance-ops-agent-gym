@@ -23,15 +23,19 @@ from ..core import ERROR, Check, World, parse_csv
 class Caller:
     """Calls MCP tools on an in-process client and returns the `result` part of the response."""
 
-    def __init__(self, client):
+    def __init__(self, client, strict: bool = False):
         self.client = client
+        self.strict = strict              # raise on tool errors (oracle and fairness runs must never hit one)
         self.notifications: list[str] = []
 
     async def __call__(self, tool: str, **args):
         res = await self.client.call_tool(tool, args)
         payload = json.loads("".join(getattr(x, "text", "") for x in res.content))
         self.notifications += payload.get("notifications", [])
-        return payload["result"]
+        r = payload["result"]
+        if self.strict and isinstance(r, dict) and "error" in r:
+            raise RuntimeError(f"{tool}({args}) -> {r['error']}")
+        return r
 
     async def file(self, name: str) -> str:
         out, start = [], 1
@@ -53,6 +57,12 @@ class Task:
     traps: list[str] = []          # every trap / mistake name; each must bite in the self-test
     instruction = ""
 
+    def __init__(self, scale: int = 1):
+        """scale multiplies the number of records and trap instances (difficulty knob, D14)."""
+        self.scale = scale
+        if scale > 1:
+            self.name = f"{type(self).name}-x{scale}"
+
     def build(self, seed: int) -> World:
         raise NotImplementedError
 
@@ -70,6 +80,11 @@ class Task:
         return checks
 
     async def solve(self, c: Caller, mistakes: frozenset = frozenset()) -> None:
+        raise NotImplementedError
+
+    async def stale_first(self, c: Caller) -> None:
+        """Fairness: decide every record from the data as first read, then re-read after the mid-task change
+        and correct every decision with the tools. Must pass; proves every early decision can be undone."""
         raise NotImplementedError
 
     async def naive(self, c: Caller) -> None:
