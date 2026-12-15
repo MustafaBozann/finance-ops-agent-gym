@@ -76,6 +76,11 @@ Settings:
 - **Provenance:** all Sol runs below share task-set hash `ee3b0fd4bace06d2`, the same code (see `run.json` in
   each run).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/volume-dark.svg">
+  <img alt="GPT-6.2 Sol pass rate: 11/12 at standard size, 10/12 at 3x, 2/5 at 6x" src="docs/charts/volume-light.svg">
+</picture>
+
 | Task | Sol, standard (seeds 0–2) | Sol, x3 (seeds 0–2) | Sol, x6 (seeds 0–1) | Nemotron-super, standard (seed 0) |
 |---|---|---|---|---|
 | ap-three-way-match | 2/3 | 2/3 | not run (cost) | 1/1 |
