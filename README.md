@@ -89,6 +89,8 @@ So more volume does not make the rules harder. It makes the lookups unreliable, 
 this gym is built to train and measure. With k = 1, a frontier model fails roughly one instance in six on the
 AP and cash tasks. The pass^k gap is where these environments are useful.
 
+At x3 size Nemotron-super failed all three graded tasks. Its rewards were inventory 0.23, payroll 0.87 and cash 0.91. The AP x3 trial hit an API timeout and is recorded as an error, not as a failure. So x3 separates the two models clearly.
+
 Nemotron-super failed the standard inventory close. It posted two above-limit variances that it should have
 escalated, and it missed small variances. That is a judgement and arithmetic failure, not a lookup failure.
 
@@ -106,6 +108,7 @@ leaderboard.
 | 5 | Alias generation dead-ended at x3 size (no customers with a unique first word were left) | Self-test crash on `bank-cash-application-x3` | Aliases are built from name + sector ("ALDER LOG BV"), which is always unique |
 | 6 | Two oracle crashes: a mutant with no "safe" first write, and a shadowed variable | Self-test, before any model ran | Fixed. The oracle now runs in strict mode, where any tool error fails the self-test. |
 | 7 | The free NVIDIA endpoint returned 429 on all keys for the 550B model | First dev run | The harness recorded the trials as `error`, not as model failures (by design). Development moved to a model that was available. |
+| 9 | `apply_receipt` accepted only a JSON list. A model that sent "SI-1, SI-2" as a string was rejected by schema validation before our code ran | Nemotron x3 trial log | The tool now accepts a list or a comma-separated string, as a real system would. Tool friction must not decide the outcome. |
 | 8 | The leak lint flagged the ordinary word "expected" in a policy | Self-test lint | The word list now holds only answer-key vocabulary |
 
 ## Repository layout

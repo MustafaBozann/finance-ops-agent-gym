@@ -226,8 +226,8 @@ class BankCashApplication(Task):
             return ref
 
         @tool(write=True)
-        def apply_receipt(bank_ref: str, invoices: list[str], writeoff: str = "0") -> dict:
-            """Apply a receipt to one or more open invoices. writeoff is a BANK_FEE write-off for a short
+        def apply_receipt(bank_ref: str, invoices: list[str] | str, writeoff: str = "0") -> dict:
+            """Apply a receipt to one or more open invoices (a list, or a comma-separated string). writeoff is a BANK_FEE write-off for a short
             payment. Receipt amount + writeoff must equal the total of the invoices."""
             ref = ref_ok(bank_ref)
             if isinstance(invoices, str):
