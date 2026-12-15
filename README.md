@@ -53,9 +53,9 @@ also marks the "trap value", the answer a careless agent gives.
 
 ### Difficulty knob
 
-Every task has an `-x3` variant (for example `ap-three-way-match-x3`). It has three times the records and
-three times the trap instances, under the same rules. The AP x3 invoice has ~150 lines. The cash x3 statement
-has ~150 receipts against ~370 open invoices.
+Every task has `-x3` and `-x6` variants (for example `ap-three-way-match-x3`). They have three or six times
+the records and the trap instances, under the same rules. The AP x3 invoice has ~150 lines. The cash x3
+statement has ~150 receipts against ~370 open invoices; cash x6 has ~290 receipts against ~720.
 
 ## Results
 
@@ -65,18 +65,23 @@ Settings:
 - **Provenance:** all Sol runs below share task-set hash `ee3b0fd4bace06d2`, the same code (see `run.json` in
   each run).
 
-| Task | Sol, standard (seeds 0–2) | Sol, x3 (seeds 0–2) | Nemotron-super, standard (seed 0) |
-|---|---|---|---|
-| ap-three-way-match | 2/3 | 2/3 | 1/1 |
-| inventory-count-reconcile | 3/3 | 3/3 | 0/1 |
-| payroll-change-audit | 3/3 | 3/3 | 1/1 |
-| bank-cash-application | 3/3 | 2/3 | 1/1 |
-| **Total** | **11/12** | **10/12** | **3/4** |
+| Task | Sol, standard (seeds 0–2) | Sol, x3 (seeds 0–2) | Sol, x6 (seeds 0–1) | Nemotron-super, standard (seed 0) |
+|---|---|---|---|---|
+| ap-three-way-match | 2/3 | 2/3 | not run (cost) | 1/1 |
+| inventory-count-reconcile | 3/3 | 3/3 | 1/2 | 0/1 |
+| payroll-change-audit | 3/3 | 3/3 | 1/2 | 1/1 |
+| bank-cash-application | 3/3 | 2/3 | 0/1 (+1 error) | 1/1 |
+| **Total** | **11/12 (92%)** | **10/12 (83%)** | **2/5 (40%)** | **3/4** |
+
+The x6 run (`s7-x6`) used the same task code apart from the generator fix in finding 10, which leaves every
+earlier world unchanged. Cash x6 seed 1 is an `error`, not a failure: the API account ran out of credit
+before the trial started. **x6 is the variant to use when a frontier pass rate near or below 50% is wanted.**
 
 Cost per Sol trial:
 - **Standard:** $0.03–0.11.
 - **x3:** $0.08–0.49. AP x3 is the most expensive because Sol decides lines one call at a time.
-- **Total Sol spend** for this repo, including development runs: $3.53.
+- **x6:** $0.19–0.31 (payroll, inventory, cash).
+- **Total Sol spend** for this repo, including development runs: $4.71.
 
 **Every frontier failure is a list-membership error, in both directions:**
 - *AP, standard, seed 1:* approved a line whose PO line has **no goods receipt** (`phantom`).
@@ -84,6 +89,11 @@ Cost per Sol trial:
   line L141 as NO_RECEIPT, although `GRN-78753` for that PO line is in the file.
 - *Cash, x3, seed 0:* left `BR-818005` unapplied as NO_MATCH. The remittance cites `SI-51100`, which is open
   for the same customer at exactly that amount, one row among 366 open invoices.
+- *Cash, x6, seed 0:* applied a receipt whose remittance cites an invoice that is **not open** for that
+  customer (policy: leave it NOT_OPEN).
+- *Inventory, x6, seed 1:* requested recounts for five rows whose count already matched, and posted a
+  variance above the 500.00 limit instead of escalating it.
+- *Payroll, x6, seed 1:* flagged a correctly prorated mid-month joiner as PAY_MISMATCH (false positive).
 
 So more volume does not make the rules harder. It makes the lookups unreliable, and that is the failure mode
 this gym is built to train and measure. With k = 1, a frontier model fails roughly one instance in six on the
@@ -108,8 +118,32 @@ leaderboard.
 | 5 | Alias generation dead-ended at x3 size (no customers with a unique first word were left) | Self-test crash on `bank-cash-application-x3` | Aliases are built from name + sector ("ALDER LOG BV"), which is always unique |
 | 6 | Two oracle crashes: a mutant with no "safe" first write, and a shadowed variable | Self-test, before any model ran | Fixed. The oracle now runs in strict mode, where any tool error fails the self-test. |
 | 7 | The free NVIDIA endpoint returned 429 on all keys for the 550B model | First dev run | The harness recorded the trials as `error`, not as model failures (by design). Development moved to a model that was available. |
-| 9 | `apply_receipt` accepted only a JSON list. A model that sent "SI-1, SI-2" as a string was rejected by schema validation before our code ran | Nemotron x3 trial log | The tool now accepts a list or a comma-separated string, as a real system would. Tool friction must not decide the outcome. |
 | 8 | The leak lint flagged the ordinary word "expected" in a policy | Self-test lint | The word list now holds only answer-key vocabulary |
+| 9 | `apply_receipt` accepted only a JSON list. A model that sent "SI-1, SI-2" as a string was rejected by schema validation before our code ran | Nemotron x3 trial log | The tool now accepts a list or a comma-separated string, as a real system would. Tool friction must not decide the outcome. |
+| 10 | **Inventory SKU ids could collide.** Random 5-digit ids had no uniqueness check, so one SKU could hold two roles (a matching count and a variance). The chance was about 1.5% per world at standard size, 13% at x3 and 40% at x6. | Self-test on the new x6 variant: the oracle failed on 3 of 5 seeds | Ids are redrawn on collision. Worlds without a collision keep the exact same random stream, so every earlier world and result is unchanged (verified by state hash). |
+| 11 | A Harbor port that ships the gym inside the agent's container would hand the agent the generator and the answer key | Design review of the port | The agent image holds data files only. The generator, grader and seed live only in the verifier image (`environment_mode = "separate"`). |
+
+## Harbor port (`harbor_tasks/bank-cash-application`)
+
+`bank-cash-application-x3` on a fixed seed (7301, outside the public range), packaged as a
+[Harbor](https://github.com/laude-institute/harbor) task, in batch form:
+- The agent reads `/app/data/` (read-only) and writes `/app/output/cash_application.json`.
+- The verifier runs in a **separate** container. It rebuilds the world from the seed and **replays the
+  agent's decisions through the gym's own MCP tools**, so balance and open-invoice validation are identical.
+  It then grades with the gym's `grade()`. Reward is 1 only when every check passes;
+  `reward-details.json` holds the balanced partial reward and the failed checks.
+- The bank return is known from the start (`bank_returns.csv`, `inbox.md`), because a terminal task has no
+  tool-call hook for a mid-task change.
+
+| Check | Result |
+|---|---|
+| `harbor lint --select ALL` | 0 findings |
+| Oracle (`solution/solve.py`, reads only `/app/data`) in Docker | reward 1.0 |
+| `nop` agent in Docker | reward 0.0 |
+| Hedge, a missing receipt, and malformed JSON (pytest) | reward 0, no crash |
+
+`python -m harbor_tasks.build` regenerates the data and the verifier's copy of the gym. A pytest check fails
+if either drifts from the gym.
 
 ## Repository layout
 
@@ -119,12 +153,14 @@ gym/server.py        MCP server: file / inbox / calculator tools + the task's sy
 gym/tasks/*.py       one generator, policy, tools, verifier, oracle and scripted agents per task
 gym/selftest.py      the benchmark self-test
 gym/harness.py       model runner with provenance, budget cap and pass^k
-tests/               pytest: self-test on seed 0 for all 8 tasks, money, RNG, calculator, determinism
+harbor_tasks/        Harbor port of bank-cash-application-x3 (+ build script)
+tests/               pytest: self-test on seed 0 for all 12 tasks, money, RNG, calculator, determinism,
+                     Harbor port in sync and scoring correctly
 ```
 
 ## Roadmap
 
-- Packaging for the Verifiers / Environments Hub and Harbor task formats
+- Packaging for the Verifiers / Environments Hub format; Harbor ports of the other three tasks
 - More seeds and k ≥ 4 per model, for pass^k curves
 - Messy-format variants: free-text remittances, scanned-invoice text, mixed date formats
 

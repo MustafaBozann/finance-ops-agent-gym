@@ -94,3 +94,22 @@ the same single mid-task change. Our earlier benchmark showed that stacking more
 frontier model fail, but volume does. The results agree. At standard size Sol passed 11 of 12 instances, and
 both of its x3 failures were lookups in long lists. `scale` is a constructor argument, so curricula can use
 any multiple.
+
+## D15. x6 variants as the "hard" tier
+
+**Decision:** add `-x6` variants (six times the records and traps, same rules).
+**Why:** at x3 Sol still passed 10/12. At x6 it passed 2/5 on payroll, inventory and cash, which is in the
+range vendors ask for (frontier pass rate at or below about 50%). The failures stay legitimate: wrong
+lookups, needless recounts, a false-positive flag. None came from tool friction.
+**Cost:** a Sol trial costs about $0.20–0.31 at x6. AP x6 (~$1 per trial) was not measured.
+
+## D16. Harbor port in batch form, verifier replays through the MCP tools
+
+**Decision:** the Harbor task gives the agent data files and takes one JSON file. The verifier rebuilds the
+world from the seed in a separate container and replays the JSON through the same MCP tools before grading.
+**Why:** one grader, not two. Tool validation (balance, open invoice, one receipt per invoice) applies
+exactly as in the interactive gym. The generator, seed and answer key never enter the agent's image.
+**Cost:** the mid-task change cannot fire in a terminal task, so the bank return is visible from the start.
+In a terminal an agent can also write code for the lookups, so volume makes this form easier than the MCP form.
+Difficulty claims are for the MCP form.
+

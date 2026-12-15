@@ -50,9 +50,13 @@ item data in item_master.csv, shipments between warehouses in open_transfers.csv
 
 def make(seed: int, s: int = 1) -> dict:
     rm, ri, rt = rng(seed, "meta"), rng(seed, "items"), rng(seed, "traps")
-    items = []
+    items, seen = [], set()
     for _ in range(52 * s):
-        items.append({"sku": f"SKU-{ri.randint(10000, 99999)}", "desc": ri.choice(ITEMS),
+        sku = f"SKU-{ri.randint(10000, 99999)}"
+        while sku in seen:                                    # redraw on collision (worlds without one are unchanged)
+            sku = f"SKU-{ri.randint(10000, 99999)}"
+        seen.add(sku)
+        items.append({"sku": sku, "desc": ri.choice(ITEMS),
                       "pack": ri.choice([6, 10, 12, 24, 48]), "cost": ri.randint(40, 18000)})
     rows = []                                                 # one row per sku/location stocked
     for it in items:
