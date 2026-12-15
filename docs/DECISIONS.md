@@ -87,3 +87,10 @@ is planned; see the README roadmap.
 Our earlier benchmark found that a calculator helped only when it changed the method: computing totals
 straight from the source data. Arithmetic is not what these tasks test, so `calculate` is always available.
 Failures should come from judgement and list matching, not from mental arithmetic.
+
+## D14. Difficulty by volume, not by more rules
+Every task has an `-x3` variant: three times the records and the trap instances, with the same policy and
+the same single mid-task change. Our earlier benchmark showed that stacking more rules does not make a
+frontier model fail, but volume does. The results agree. At standard size Sol passed 11 of 12 instances, and
+both of its x3 failures were lookups in long lists. `scale` is a constructor argument, so curricula can use
+any multiple.

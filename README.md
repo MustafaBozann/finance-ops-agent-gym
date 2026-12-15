@@ -51,9 +51,79 @@ The verifier has four outcomes per check: pass, fail, not_applicable and error. 
 (`decided_by`), and every failure explains what was expected and what the agent did. Where it applies, it
 also marks the "trap value", the answer a careless agent gives.
 
+### Difficulty knob
+
+Every task has an `-x3` variant (for example `ap-three-way-match-x3`). It has three times the records and
+three times the trap instances, under the same rules. The AP x3 invoice has ~150 lines. The cash x3 statement
+has ~150 receipts against ~370 open invoices.
+
 ## Results
 
-See [Results](#results-1) below.
+Settings:
+- **Models:** `gpt-6.2-sol` (frontier) and, as a free mid-size model, `nemotron-3.5-super-120b`.
+- **Runs:** k = 1 per seed.
+- **Provenance:** all Sol runs below share task-set hash `ee3b0fd4bace06d2`, the same code (see `run.json` in
+  each run).
+
+| Task | Sol, standard (seeds 0–2) | Sol, x3 (seeds 0–2) | Nemotron-super, standard (seed 0) |
+|---|---|---|---|
+| ap-three-way-match | 2/3 | 2/3 | 1/1 |
+| inventory-count-reconcile | 3/3 | 3/3 | 0/1 |
+| payroll-change-audit | 3/3 | 3/3 | 1/1 |
+| bank-cash-application | 3/3 | 2/3 | 1/1 |
+| **Total** | **11/12** | **10/12** | **3/4** |
+
+Cost per Sol trial:
+- **Standard:** $0.03–0.11.
+- **x3:** $0.08–0.49. AP x3 is the most expensive because Sol decides lines one call at a time.
+- **Total Sol spend** for this repo, including development runs: $3.53.
+
+**Every frontier failure is a list-membership error, in both directions:**
+- *AP, standard, seed 1:* approved a line whose PO line has **no goods receipt** (`phantom`).
+- *AP, x3, seed 0:* approved phantom line L026, which has no receipt for PO line 4503-240. It also **held**
+  line L141 as NO_RECEIPT, although `GRN-78753` for that PO line is in the file.
+- *Cash, x3, seed 0:* left `BR-818005` unapplied as NO_MATCH. The remittance cites `SI-51100`, which is open
+  for the same customer at exactly that amount, one row among 366 open invoices.
+
+So more volume does not make the rules harder. It makes the lookups unreliable, and that is the failure mode
+this gym is built to train and measure. With k = 1, a frontier model fails roughly one instance in six on the
+AP and cash tasks. The pass^k gap is where these environments are useful.
+
+Nemotron-super failed the standard inventory close. It posted two above-limit variances that it should have
+escalated, and it missed small variances. That is a judgement and arithmetic failure, not a lookup failure.
+
+These are small samples (k = 1, 3 seeds per cell). They show where the difficulty sits; they are not a
+leaderboard.
+
+## What we found in our own pipeline, and how we fixed it
+
+| # | Problem | How we found it | Fix |
+|---|---|---|---|
+| 1 | **The environment punished a correct model.** Sol escalated a variance from the first count. After the mid-task recount it posted the right adjustment, but no tool could withdraw the escalation, so it failed. | Reading a failed Sol trial (inventory, seed 2) | Added `withdraw_request`, plus a **correctable** self-test: a scripted agent decides everything from stale data, then fixes every decision after the change. It must pass on every task and seed, with zero tool errors. This failure is not counted in the results. |
+| 2 | The case-pack trap silently disappeared on seeds 0 and 3 (the generator turned it into a no-variance row) | Self-test: the `case_uom` mutant passed instead of failing | Rewrote the generator to keep that stock in whole cases. The mutant check now guards every trap on every seed. |
+| 3 | Partial-credit reward was inflated: a random policy scored 0.36–0.71 because normal records outnumber traps | Self-test blind ceiling | Reward is now the mean pass rate per owner group. Random scores 0.14–0.33. |
+| 4 | Standard size was too easy: Sol 11/12, and even a free mid-size model passed 3/4 | Model runs | Added the x3 difficulty variants. More volume exposes the lookup failures without changing the rules. |
+| 5 | Alias generation dead-ended at x3 size (no customers with a unique first word were left) | Self-test crash on `bank-cash-application-x3` | Aliases are built from name + sector ("ALDER LOG BV"), which is always unique |
+| 6 | Two oracle crashes: a mutant with no "safe" first write, and a shadowed variable | Self-test, before any model ran | Fixed. The oracle now runs in strict mode, where any tool error fails the self-test. |
+| 7 | The free NVIDIA endpoint returned 429 on all keys for the 550B model | First dev run | The harness recorded the trials as `error`, not as model failures (by design). Development moved to a model that was available. |
+| 8 | The leak lint flagged the ordinary word "expected" in a policy | Self-test lint | The word list now holds only answer-key vocabulary |
+
+## Repository layout
+
+```
+gym/core.py          RNG channels, money in cents, World, checks, reward
+gym/server.py        MCP server: file / inbox / calculator tools + the task's system tools
+gym/tasks/*.py       one generator, policy, tools, verifier, oracle and scripted agents per task
+gym/selftest.py      the benchmark self-test
+gym/harness.py       model runner with provenance, budget cap and pass^k
+tests/               pytest: self-test on seed 0 for all 8 tasks, money, RNG, calculator, determinism
+```
+
+## Roadmap
+
+- Packaging for the Verifiers / Environments Hub and Harbor task formats
+- More seeds and k ≥ 4 per model, for pass^k curves
+- Messy-format variants: free-text remittances, scanned-invoice text, mixed date formats
 
 ## Documents
 
