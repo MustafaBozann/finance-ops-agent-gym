@@ -1,19 +1,15 @@
 # finance-ops-agent-gym
 
-> Part of a series of four agent environments, built in this order: 1. [ecommerce-returns-policy-env](https://github.com/MustafaBozann/ecommerce-returns-policy-env) (policy-following and reward hacking) → 2. [agent-terminal-tasks](https://github.com/MustafaBozann/agent-terminal-tasks) (Harbor terminal tasks for coding agents) → 3. [mcp-office-agent-benchmark](https://github.com/MustafaBozann/mcp-office-agent-benchmark) (multi-app office work over MCP) → **4. finance-ops-agent-gym** (finance back-office RL gym).
+My office benchmark showed that strong models slip when they have to check whether a record is in a long
+list. Finance back-office work is mostly that, so this gym turns it into tasks you can generate without
+limit, with a size setting.
 
-**Why I built this.** The office benchmark found one failure that frontier models keep making: they judge
-whether a record is in a long list "by eye", and get it wrong. Finance back-office work is made of exactly
-that: matching invoices to receipts, payments to invoices, payroll to HR records, counts to stock. So I
-built a gym for it: four generated workflows with unlimited instances, traps that are proven to bite, and a
-difficulty knob, ready for training and evaluation.
+GPT-6.2 Sol passes 11 of 12 at normal size, 10 of 12 at three times the data and 2 of 5 at six times. The
+mistakes are real ones, like a payment applied to an invoice that was already closed, or a recount nobody
+needed. My own self-test caught three generator bugs before any model ran. The rest of what I had to fix is
+in the table near the end.
 
-**How it went.** GPT-6.2 Sol passes 11/12 instances at standard size, 10/12 at 3x volume and **2/5 at 6x
-volume**. Every failure is a wrong lookup or a wrong judgement call, never a tool problem. A free mid-size
-model fails every graded 3x task. The self-test caught three generator bugs before any model ran. Reading a
-failed trial exposed one environment bug that punished a correct model; it was fixed and the trial is not
-counted. One task is also packaged in the Harbor format.
-
+Other environments I've built: [ecommerce-returns-policy-env](https://github.com/MustafaBozann/ecommerce-returns-policy-env), [agent-terminal-tasks](https://github.com/MustafaBozann/agent-terminal-tasks) and [mcp-office-agent-benchmark](https://github.com/MustafaBozann/mcp-office-agent-benchmark).
 
 Seeded RL environments for finance back-office agents, served over MCP. There are four workflows, each a
 generator with an unlimited number of instances:
