@@ -161,6 +161,21 @@ leaderboard.
 `python -m harbor_tasks.build` regenerates the data and the verifier's copy of the gym. A pytest check fails
 if either drifts from the gym.
 
+## Verifiers package (`environments/finops_gym`)
+
+All twelve tasks as a [verifiers](https://github.com/PrimeIntellect-ai/verifiers) taskset, for the Prime
+Intellect Environments Hub and RL training. Each rollout gets its own tool server holding the world, so the
+agent sees the same MCP tools and the same mid-task message as in the gym harness. The world is graded after
+every tool call and only the grade goes back to the trainer.
+
+| Check | Result |
+|---|---|
+| `vf-validate`, 12 tasks x 5 seeds (Linux, in Docker) | 60/60 valid: the oracle passes every world, an untouched world scores 0 |
+| One rollout, Nemotron-3 Ultra on `bank-cash-application` seed 0 | reward 0.744, not passed (hit the 40-turn cap) |
+
+The package carries a copy of `gym/`. `python environments/finops_gym/sync_engine.py` refreshes it, and a
+pytest check fails if the copy drifts.
+
 ## Repository layout
 
 ```
@@ -170,13 +185,14 @@ gym/tasks/*.py       one generator, policy, tools, verifier, oracle and scripted
 gym/selftest.py      the benchmark self-test
 gym/harness.py       model runner with provenance, budget cap and pass^k
 harbor_tasks/        Harbor port of bank-cash-application-x3 (+ build script)
+environments/        verifiers taskset for the Environments Hub (copy of gym/ inside)
 tests/               pytest: self-test on seed 0 for all 12 tasks, money, RNG, calculator, determinism,
-                     Harbor port in sync and scoring correctly
+                     Harbor port in sync and scoring correctly, verifiers copy in sync
 ```
 
 ## Roadmap
 
-- Packaging for the Verifiers / Environments Hub format; Harbor ports of the other three tasks
+- Harbor ports of the other three tasks
 - More seeds and k ≥ 4 per model, for pass^k curves
 - Messy-format variants: free-text remittances, scanned-invoice text, mixed date formats
 

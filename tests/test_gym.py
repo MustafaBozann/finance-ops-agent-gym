@@ -77,3 +77,14 @@ def test_harbor_port_in_sync_and_oracle_passes(tmp_path):
                                  "total_applied": "0.00"}))
     assert verify(hedge)["reward"] == 0
     assert verify(tmp_path / "missing.json")["reward"] == 0
+
+
+def test_verifiers_package_engine_in_sync():
+    """environments/finops_gym vendors the gym engine; run environments/finops_gym/sync_engine.py after changing gym/."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    dst = root / "environments" / "finops_gym" / "finops_gym" / "engine"
+    rels = ["__init__.py", "core.py", "server.py", "tasks/__init__.py", "tasks/base.py", "tasks/ap_match.py",
+            "tasks/cash_app.py", "tasks/payroll_audit.py", "tasks/stock_count.py"]
+    for rel in rels:
+        assert (dst / rel).read_bytes() == (root / "gym" / rel).read_bytes(), rel

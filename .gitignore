@@ -8,3 +8,5 @@ runs/
 scratch/
 *.log
 jobs/
+outputs/
+*.egg-info/
